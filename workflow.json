@@ -1,0 +1,274 @@
+{
+  "name": "Qualification Prospects B2B",
+  "nodes": [
+    {
+      "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "prospects",
+        "responseMode": "onReceived"
+      }
+    },
+    {
+      "id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+      "name": "Normalise Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [500, 300],
+      "parameters": {
+        "mode": "manual",
+        "keepOnlySet": true,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-001",
+              "name": "fullName",
+              "value": "={{ $json.firstName + ' ' + $json.lastName }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-002",
+              "name": "email",
+              "value": "={{ $json.email.toLowerCase() }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-003",
+              "name": "company",
+              "value": "={{ $json.company }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-004",
+              "name": "employees",
+              "value": "={{ $json.employees }}",
+              "type": "number"
+            },
+            {
+              "id": "assign-005",
+              "name": "domain",
+              "value": "={{ $json.email.split('@')[1] }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
+      "name": "Enrich Company",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [750, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://autocomplete.clearbit.com/v1/companies/suggest?query={{ $json.company }}",
+        "options": {
+          "continueOnFail": true
+        }
+      }
+    },
+    {
+      "id": "d4e5f6a7-b8c9-0123-defa-234567890123",
+      "name": "Score Prospect",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1000, 300],
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "const prospect = $input.first().json;\nlet score = 0;\n\n// Scoring employees\nscore += prospect.employees >= 10 ? 30 : 0;\nscore += prospect.employees >= 50 ? 20 : 0;\n\n// Scoring domaine pro (pas de webmail)\nconst webmails = ['gmail.com', 'yahoo.fr', 'yahoo.com', 'hotmail.com', 'outlook.com'];\nscore += !webmails.includes(prospect.domain) ? 30 : 0;\n\n// Scoring nom entreprise (pas trop court)\nscore += prospect.company.length > 3 ? 20 : 0;\n\nconst qualified = score >= 50;\n\nreturn [{ json: { ...prospect, score, qualified } }];"
+      }
+    },
+    {
+      "id": "e5f6a7b8-c9d0-1234-efab-345678901234",
+      "name": "Is Qualified?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1250, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-001",
+              "leftValue": "={{ $json.qualified }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "f6a7b8c9-d0e1-2345-fabc-456789012345",
+      "name": "Notify Discord",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1500, 150],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.DISCORD_WEBHOOK_URL }}",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={\"content\": \"✅ Nouveau prospect qualifié : {{ $json.fullName }} ({{ $json.company }}) — Score : {{ $json.score }}/100\"}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-e1f2-3456-abcd-567890123456",
+      "name": "Add to Notion",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2,
+      "position": [1500, 350],
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "create",
+        "databaseId": "={{ $env.NOTION_DATABASE_ID }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Nom",
+              "type": "title",
+              "titleValue": "={{ $json.fullName }}"
+            },
+            {
+              "key": "Email",
+              "type": "email",
+              "emailValue": "={{ $json.email }}"
+            },
+            {
+              "key": "Entreprise",
+              "type": "rich_text",
+              "textValue": "={{ $json.company }}"
+            },
+            {
+              "key": "Score",
+              "type": "number",
+              "numberValue": "={{ $json.score }}"
+            },
+            {
+              "key": "Statut",
+              "type": "select",
+              "selectValue": "Qualifié"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b8c9d0e1-f2a3-4567-bcde-678901234567",
+      "name": "Rejection Message",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [1500, 550],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-006",
+              "name": "message",
+              "value": "=Désolé {{ $json.fullName }}, votre profil ne correspond pas à nos critères actuels.",
+              "type": "string"
+            },
+            {
+              "id": "assign-007",
+              "name": "email",
+              "value": "={{ $json.email }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-008",
+              "name": "company",
+              "value": "={{ $json.company }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalise Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise Data": {
+      "main": [
+        [
+          {
+            "node": "Enrich Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Company": {
+      "main": [
+        [
+          {
+            "node": "Score Prospect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Prospect": {
+      "main": [
+        [
+          {
+            "node": "Is Qualified?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Qualified?": {
+      "main": [
+        [
+          {
+            "node": "Notify Discord",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Add to Notion",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejection Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "id": "1"
+}
